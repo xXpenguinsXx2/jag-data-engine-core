@@ -1,0 +1,3 @@
+pandas
+pyarrow
+pyarrow[gcs]>=14.0.0

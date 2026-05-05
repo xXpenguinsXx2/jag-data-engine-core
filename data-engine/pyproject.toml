@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=65", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "data-engine"
+version = "0.1.0"
+description = "Arrow-native, snapshot-based data engine"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pyarrow>=14.0.0",
+    "pandas>=2.0.0",
+]
+
+[tool.setuptools]
+# engine.py is a top-level module
+py-modules = ["engine"]
+
+# core/ is a real package
+packages = ["core"]
+
+[tool.setuptools.package-dir]
+core = "core"

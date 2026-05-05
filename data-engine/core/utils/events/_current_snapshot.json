@@ -1,0 +1,12 @@
+{
+  "snapshot_id": 1,
+  "parent_snapshot_id": null,
+  "created_at": "2026-01-03T01:13:36.696331+00:00",
+  "schema_id": "e3eb0724e3a346de803872afda166646",
+  "data_manifests": [],
+  "delete_manifests": [],
+  "summary": {
+    "operation": "create_table",
+    "created_at": "2026-01-03T01:13:36.696116+00:00"
+  }
+}
