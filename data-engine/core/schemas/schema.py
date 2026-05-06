@@ -17,10 +17,14 @@ def _pointer_path(base: str) -> str:
 
 def get_current_schema(table_path: str) -> dict | None:
     filesystem, resolved = resolve_filesystem(table_path)
+    pointer_path = f"{resolved}/_current_schema"
+    
     try:
-        with filesystem.open_input_file(_pointer_path(resolved)) as f:
+        with filesystem.open_input_file(pointer_path) as f:
             pointer = json.loads(f.read().decode())
-        with filesystem.open_input_file(pointer["schema"]) as f:
+        
+        schema_path = pointer["schema"]
+        with filesystem.open_input_file(schema_path) as f:
             return json.loads(f.read().decode())
     except Exception:
         return None
@@ -36,7 +40,7 @@ def add_column(
     current = get_current_schema(resolved)
     next_id = (current["schema_id"] + 1) if current else 1
 
-    fields = list(current["columns"]) if current else []
+    fields = current["columns"] if current else []
 
     next_field_id = max((f["id"] for f in fields), default=0) + 1
 
@@ -53,17 +57,19 @@ def add_column(
         "columns": fields,
     }
 
-    schema_path = _schema_path(resolved, next_id)
+    schema_path = f"{resolved}/_schemas/schema-{next_id:04d}.json"
 
     with filesystem.open_output_stream(schema_path) as f:
         f.write(json.dumps(schema_payload, indent=2).encode())
 
-    with filesystem.open_output_stream(_pointer_path(resolved)) as f:
-        f.write(json.dumps({
-            "schema_id": next_id,
-            "schema": schema_path,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }, indent=2).encode())
+    pointer_payload = {
+        "schema_id": next_id,
+        "schema": schema_path,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    
+    with filesystem.open_output_stream(f"{resolved}/_current_schema") as f:
+        f.write(json.dumps(pointer_payload, indent=2).encode())
 
 def rename_column(
     table_path: str,
@@ -80,10 +86,10 @@ def rename_column(
     renamed = False
 
     for field in current["columns"]:
-        if field["column_name"] == old_name:
+        if field["name"] == old_name:
             fields.append({
                 **field,
-                "column_name": new_name,
+                "name": new_name,
             })
             renamed = True
         else:
@@ -100,20 +106,18 @@ def rename_column(
         "columns": fields,
     }
 
-    schema_path = _schema_path(resolved, next_id)
-
-    # write schema
+    schema_path = f"{resolved}/_schemas/schema-{next_id:04d}.json"
     with filesystem.open_output_stream(schema_path) as f:
         f.write(json.dumps(payload, indent=2).encode())
 
-    # atomic pointer update
-    with filesystem.open_output_stream(_pointer_path(resolved)) as f:
-        f.write(json.dumps({
-            "schema_id": next_id,
-            "schema": schema_path,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }, indent=2).encode())
-
+    pointer_payload = {
+        "schema_id": next_id,
+        "schema": schema_path,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    
+    with filesystem.open_output_stream(f"{resolved}/_current_schema") as f:
+        f.write(json.dumps(pointer_payload, indent=2).encode())
 def create_schema(columns: list[dict]) -> pa.Schema:
     """
     Create a pyarrow.Schema from a column specification.

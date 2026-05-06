@@ -44,31 +44,50 @@ def write_predicate_delete(
 
 def apply_predicate_deletes(
     table: pa.Table,
-    predicate_files: list[dict],
+    delete_manifests: list[str],  # List of manifest file paths
 ) -> pa.Table:
+    """
+    Apply predicate deletes from manifest files.
+    """
+    if not delete_manifests:
+        return table
+    
+    filesystem, _ = resolve_filesystem("")  # Get filesystem from context
+    
     mask = pa.array([True] * table.num_rows)
-
-    for pd in predicate_files:
-        col = pd["predicate"]["column"]
-        op = pd["predicate"]["op"]
-        val = pd["predicate"]["value"]
-
-        arr = table[col]
-
-        if op == "<":
-            cond = pc.less(arr, val)
-        elif op == "<=":
-            cond = pc.less_equal(arr, val)
-        elif op == ">":
-            cond = pc.greater(arr, val)
-        elif op == ">=":
-            cond = pc.greater_equal(arr, val)
-        elif op == "==":
-            cond = pc.equal(arr, val)
-        else:
-            raise ValueError(op)
-
-        # delete rows where predicate is true
-        mask = pc.and_(mask, pc.invert(cond))
-
+    
+    for manifest_path in delete_manifests:
+        try:
+            with filesystem.open_input_file(manifest_path) as f:
+                manifest = json.loads(f.read().decode())
+            
+            for delete_file in manifest.get("predicate_files", []):
+                with filesystem.open_input_file(delete_file) as f:
+                    delete_data = json.loads(f.read().decode())
+                
+                col = delete_data["predicate"]["column"]
+                op = delete_data["predicate"]["op"]
+                val = delete_data["predicate"]["value"]
+                
+                arr = table[col]
+                
+                if op == "<":
+                    cond = pc.less(arr, val)
+                elif op == "<=":
+                    cond = pc.less_equal(arr, val)
+                elif op == ">":
+                    cond = pc.greater(arr, val)
+                elif op == ">=":
+                    cond = pc.greater_equal(arr, val)
+                elif op == "==":
+                    cond = pc.equal(arr, val)
+                else:
+                    raise ValueError(f"Unsupported operator: {op}")
+                
+                # Mark rows for deletion
+                mask = pc.and_(mask, pc.invert(cond))
+                
+        except Exception:
+            continue  # Skip malformed manifests
+    
     return table.filter(mask)

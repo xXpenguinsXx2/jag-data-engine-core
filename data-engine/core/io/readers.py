@@ -58,23 +58,17 @@ def scan_parquet(
     columns=None,
     filter=None,
 ) -> pa.Table:
-    filesystem, resolved_path = resolve_filesystem(path)
-
-    manifest = read_manifest(resolved_path)
-
-    if manifest:
-        dataset = ds.dataset(
-            manifest["files"],
-            filesystem=filesystem,
-            format="parquet",
-        )
-    else:
-        dataset = ds.dataset(
-            resolved_path,
-            filesystem=filesystem,
-            format="parquet",
-        )
-
+    """
+    Scan parquet files with optional column selection and filtering.
+    """
+    filesystem, resolved = resolve_filesystem(path)
+    
+    dataset = ds.dataset(
+        resolved,
+        format="parquet",
+        filesystem=filesystem,
+    )
+    
     return dataset.to_table(
         columns=columns,
         filter=filter,

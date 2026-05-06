@@ -55,19 +55,14 @@ def widen_column(
     fields = []
     widened = False
 
-    for field in current["fields"]:
+    for field in current["columns"]:
         if field["name"] == column:
             old_type = pa.type_for_alias(field["type"])
-
             if not is_widening_allowed(old_type, new_type):
-                raise ValueError(
-                    f"Invalid widening: {old_type} → {new_type}"
-                )
-
+                raise ValueError(f"Cannot widen {old_type} to {new_type}")
             fields.append({
                 **field,
                 "type": new_arrow_type,
-                "widened_from": field["type"],
             })
             widened = True
         else:
@@ -76,25 +71,26 @@ def widen_column(
     if not widened:
         raise ValueError(f"Column not found: {column}")
 
+    # Create new schema version
     next_id = current["schema_id"] + 1
-
     payload = {
         "schema_id": next_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "fields": fields,
+        "columns": fields,
     }
 
-    schema_path = schema._schema_path(resolved, next_id)
-
+    schema_path = f"{resolved}/_schemas/schema-{next_id:04d}.json"
     with filesystem.open_output_stream(schema_path) as f:
         f.write(json.dumps(payload, indent=2).encode())
 
-    with filesystem.open_output_stream(schema._pointer_path(resolved)) as f:
-        f.write(json.dumps({
-            "schema_id": next_id,
-            "schema": schema_path,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }, indent=2).encode())
+    pointer_payload = {
+        "schema_id": next_id,
+        "schema": schema_path,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    
+    with filesystem.open_output_stream(f"{resolved}/_current_schema") as f:
+        f.write(json.dumps(pointer_payload, indent=2).encode())
 
 def enforce_schema(
     table: pa.Table,

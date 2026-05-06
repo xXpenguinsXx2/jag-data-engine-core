@@ -209,3 +209,64 @@ try:
     st.dataframe(df.head(100))
 except Exception:
     st.write("No data yet")
+
+# Create Table Button
+if st.button("Create Table"):
+    try:
+        schema_fields = []
+        for _, row in schema.iterrows():
+            schema_fields.append(pa.field(row["column_name"], pa.type_for_alias(row["type"])))
+        
+        pa_schema = pa.schema(schema_fields)
+        create_table(table_path, pa_schema)
+        st.success("Table created!")
+    except Exception as e:
+        st.error(f"Error: {e}")
+
+# Append Data Section
+st.subheader("Append Data")
+uploaded_file = st.file_uploader("Upload CSV/Parquet", type=["csv", "parquet"])
+if uploaded_file:
+    # Parse file and show preview
+    if uploaded_file.name.endswith(".csv"):
+        df = pd.read_csv(uploaded_file)
+    else:
+        df = pd.read_parquet(uploaded_file)
+    
+    st.dataframe(df.head())
+    
+    if st.button("Append Data"):
+        table = pa.Table.from_pandas(df)
+        try:
+            append(table_path, table)
+            st.success("Data appended!")
+        except Exception as e:
+            st.error(f"Error: {e}")
+
+# Read Data Section
+st.subheader("Read Data")
+if st.button("Read Current Data"):
+    try:
+        data = read(table_path)
+        df = data.to_pandas()
+        st.dataframe(df)
+    except Exception as e:
+        st.error(f"Error: {e}")
+
+# Compact/Vacuum Section
+st.subheader("Maintenance")
+col1, col2 = st.columns(2)
+with col1:
+    if st.button("Compact"):
+        try:
+            compact(table_path)
+            st.success("Compacted!")
+        except Exception as e:
+            st.error(f"Error: {e}")
+with col2:
+    if st.button("Vacuum"):
+        try:
+            vacuum(table_path)
+            st.success("Vacuumed!")
+        except Exception as e:
+            st.error(f"Error: {e}")

@@ -47,9 +47,10 @@ def merge_stats(
         if col not in merged:
             merged[col] = vals
         else:
+            current = merged[col]
             merged[col] = {
-                "min": min(merged[col]["min"], vals["min"]),
-                "max": max(merged[col]["max"], vals["max"]),
+                "min": min(current["min"], vals["min"]),
+                "max": max(current["max"], vals["max"]),
             }
 
     return merged

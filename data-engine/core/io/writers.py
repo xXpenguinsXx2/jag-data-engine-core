@@ -83,7 +83,7 @@ def _delete_lock(
     try:
         filesystem.delete_file(path)
     except Exception:
-        pass
+        pass  # Lock might not exist
 
 
 def _lock_expired(lock: dict) -> bool:
