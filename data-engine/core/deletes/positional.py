@@ -29,9 +29,11 @@ def write_position_deletes(
         names=["file_path", "row_position"],
     )
 
+    delete_dir = f"{resolved.rstrip('/')}/deletes"
+    filesystem.create_dir(delete_dir, recursive=True)
+
     delete_file = (
-        f"{resolved.rstrip('/')}/deletes/"
-        f"delete-{uuid4().hex}.parquet"
+        f"{delete_dir}/delete-{uuid4().hex}.parquet"
     )
 
     pq.write_table(table, delete_file, filesystem=filesystem)
@@ -50,44 +52,36 @@ def apply_positional_deletes(
     """
     if not delete_manifests:
         return table
-    
-    filesystem, _ = resolve_filesystem("")
-    
-    # Collect all delete positions
+
     delete_positions = set()
-    
-    for manifest_path in delete_manifests:
+
+    for delete_file in delete_manifests:
+        if not delete_file.endswith(".parquet"):
+            continue
+
+        filesystem, resolved_file = resolve_filesystem(delete_file)
         try:
-            with filesystem.open_input_file(manifest_path) as f:
-                manifest = json.loads(f.read().decode())
-            
-            for delete_file in manifest.get("positional_files", []):
-                # Read parquet delete file
-                delete_table = pq.read_table(delete_file, filesystem=filesystem)
-                
-                # Assuming delete_table has columns: file_path, row_position
-                for batch in delete_table.to_batches():
-                    file_paths = batch["file_path"].to_pylist()
-                    positions = batch["row_position"].to_pylist()
-                    
-                    for fp, pos in zip(file_paths, positions):
-                        delete_positions.add((fp, pos))
-                        
+            delete_table = pq.read_table(resolved_file, filesystem=filesystem)
         except Exception:
             continue
+
+        for batch in delete_table.to_batches():
+            file_paths = batch["file_path"].to_pylist()
+            positions = batch["row_position"].to_pylist()
+
+            for fp, pos in zip(file_paths, positions):
+                delete_positions.add((fp, pos))
     
-    # For simplicity, assume table comes from single file
-    # In practice, need to track which rows belong to which files
+    # For simplicity, assume table comes from a single source file
+    # In practice, positional deletes require file-level row mapping.
     if delete_positions:
-        # This is a simplified implementation
-        # Real implementation would need file-to-row mapping
-        mask = pa.array([True] * table.num_rows)
+        mask = [True] * table.num_rows
         positions_to_delete = {pos for _, pos in delete_positions}
-        
+
         for i in range(table.num_rows):
             if i in positions_to_delete:
                 mask[i] = False
-        
-        table = table.filter(mask)
-    
+
+        table = table.filter(pa.array(mask))
+
     return table

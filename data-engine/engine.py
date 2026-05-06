@@ -14,16 +14,19 @@ Everything else lives in core/.
 
 from typing import List, Optional
 from datetime import datetime, timezone
+import json
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pyarrow.dataset as ds
+from pyarrow import fs
 import os
 import uuid
 
 from core.fs import resolve_dataset, ensure_dir
 from core.snapshots import commit_snapshot, read_current_snapshot
 from core.manifests.data_manifest import write_data_manifest
-from core.deletes.predicate import write_predicate_delete
+from core.deletes.predicate import write_predicate_delete, apply_predicate_deletes
+from core.deletes.positional import apply_positional_deletes
 from core.compaction.compact import compact_partition
 from core.schemas import register_schema
 
@@ -65,9 +68,28 @@ def create_table(
     ]:
         ensure_dir(filesystem, f"{resolved}/{subdir}")
 
+    if isinstance(schema, pa.Schema):
+        schema_definition = {
+            "table_name": None,
+            "description": None,
+            "columns": [
+                {
+                    "id": idx + 1,
+                    "name": field.name,
+                    "type": str(field.type),
+                    "nullable": field.nullable,
+                }
+                for idx, field in enumerate(schema)
+            ],
+        }
+    elif isinstance(schema, dict):
+        schema_definition = schema
+    else:
+        raise TypeError("schema must be pyarrow.Schema or dict")
+
     schema_id = register_schema(
-    table_path=resolved,
-    schema_definition=schema,
+        table_path=resolved,
+        schema_definition=schema_definition,
     )
 
     # Initial empty snapshot
@@ -116,8 +138,6 @@ def append(
     stats = []
 
     if partition_cols:
-        # Partitioned write
-        dataset = ds.dataset(table)
         ds.write_dataset(
             data=table,
             base_dir=f"{resolved}/data",
@@ -126,10 +146,16 @@ def append(
             partitioning=ds.partitioning(partition_cols, flavor="hive"),
             existing_data_behavior="overwrite_or_ignore",
         )
-        # Collect written files (simplified - in practice, scan directory)
-        data_files = [f"{resolved}/data/part-{uuid.uuid4().hex}.parquet"]  # Placeholder
+
+        selector = fs.FileSelector(f"{resolved}/data", recursive=True)
+        for info in filesystem.get_file_info(selector):
+            if info.type == fs.FileType.File and info.path.endswith(".parquet"):
+                data_files.append(info.path)
+
+        for file_path in data_files:
+            parquet_table = pq.read_table(file_path, filesystem=filesystem)
+            stats.append(compute_table_stats(parquet_table, columns=table.schema.names))
     else:
-        # Non-partitioned write
         for batch in table.to_batches():
             file_name = f"data/part-{uuid.uuid4().hex}.parquet"
             file_path = f"{resolved}/{file_name}"
@@ -181,9 +207,13 @@ def delete_where(
         value=value,
     )
 
+    current_schema = get_current_schema(resolved)
+    if not current_schema:
+        raise RuntimeError("Table schema not found")
+
     commit_snapshot(
         table_path=resolved,
-        schema_id=get_current_schema(resolved).metadata[b"schema_id"],
+        schema_id=current_schema["schema_id"],
         data_manifests=[],
         delete_manifests=[delete_file],
         summary={
@@ -275,9 +305,12 @@ def read(table_path: str, snapshot_id: Optional[int] = None) -> pa.Table:
         with filesystem.open_input_file(snap_path) as f:
             snapshot = json.loads(f.read().decode())
     else:
-        snapshot, _ = read_current_snapshot(resolved)
-        if snapshot is None:
+        current_pointer, _ = read_current_snapshot(resolved)
+        if current_pointer is None:
             return pa.table({})  # Empty table
+        snapshot_path = current_pointer["snapshot"]
+        with filesystem.open_input_file(snapshot_path) as f:
+            snapshot = json.loads(f.read().decode())
 
     # Read data manifests
     tables = []

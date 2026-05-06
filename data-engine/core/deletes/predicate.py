@@ -29,9 +29,11 @@ def write_predicate_delete(
         },
     }
 
+    delete_dir = f"{resolved.rstrip('/')}/deletes"
+    filesystem.create_dir(delete_dir, recursive=True)
+
     delete_file = (
-        f"{resolved.rstrip('/')}/deletes/"
-        f"pred-delete-{uuid4().hex}.json"
+        f"{delete_dir}/pred-delete-{uuid4().hex}.json"
     )
 
     with filesystem.open_output_stream(delete_file) as f:
@@ -51,43 +53,45 @@ def apply_predicate_deletes(
     """
     if not delete_manifests:
         return table
-    
-    filesystem, _ = resolve_filesystem("")  # Get filesystem from context
-    
+
     mask = pa.array([True] * table.num_rows)
     
-    for manifest_path in delete_manifests:
+    for delete_file in delete_manifests:
+        if not delete_file.endswith(".json"):
+            continue
+
+        filesystem, resolved = resolve_filesystem(delete_file)
         try:
-            with filesystem.open_input_file(manifest_path) as f:
-                manifest = json.loads(f.read().decode())
-            
-            for delete_file in manifest.get("predicate_files", []):
-                with filesystem.open_input_file(delete_file) as f:
-                    delete_data = json.loads(f.read().decode())
-                
-                col = delete_data["predicate"]["column"]
-                op = delete_data["predicate"]["op"]
-                val = delete_data["predicate"]["value"]
-                
-                arr = table[col]
-                
-                if op == "<":
-                    cond = pc.less(arr, val)
-                elif op == "<=":
-                    cond = pc.less_equal(arr, val)
-                elif op == ">":
-                    cond = pc.greater(arr, val)
-                elif op == ">=":
-                    cond = pc.greater_equal(arr, val)
-                elif op == "==":
-                    cond = pc.equal(arr, val)
-                else:
-                    raise ValueError(f"Unsupported operator: {op}")
-                
-                # Mark rows for deletion
-                mask = pc.and_(mask, pc.invert(cond))
-                
+            with filesystem.open_input_file(resolved) as f:
+                delete_data = json.loads(f.read().decode())
         except Exception:
-            continue  # Skip malformed manifests
+            continue
+
+        if delete_data.get("type") != "predicate":
+            continue
+
+        col = delete_data["predicate"]["column"]
+        op = delete_data["predicate"]["op"]
+        val = delete_data["predicate"]["value"]
+
+        if col not in table.column_names:
+            continue
+
+        arr = table[col]
+
+        if op == "<":
+            cond = pc.less(arr, val)
+        elif op == "<=":
+            cond = pc.less_equal(arr, val)
+        elif op == ">":
+            cond = pc.greater(arr, val)
+        elif op == ">=":
+            cond = pc.greater_equal(arr, val)
+        elif op == "==":
+            cond = pc.equal(arr, val)
+        else:
+            raise ValueError(f"Unsupported operator: {op}")
+
+        mask = pc.and_(mask, pc.invert(cond))
     
     return table.filter(mask)

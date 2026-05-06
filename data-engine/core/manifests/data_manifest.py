@@ -3,6 +3,7 @@
 from core.fs import resolve_filesystem
 from datetime import datetime, timezone
 import json
+import uuid
 from typing import List, Tuple
 from pyarrow import fs
 
@@ -139,8 +140,21 @@ Tracks immutable data files and partition stats.
 """
 
 def write_data_manifest(files, stats, output_path):
+    filesystem, resolved = resolve_filesystem(output_path)
+    filesystem.create_dir(resolved, recursive=True)
+
+    manifest_path = f"{resolved.rstrip('/')}/data_manifest-{uuid.uuid4().hex}.json"
     payload = {
         "created_at": datetime.now(timezone.utc).isoformat(),
         "files": files,
         "stats": stats,
     }
+
+    with filesystem.open_output_stream(manifest_path) as f:
+        f.write(json.dumps(payload, indent=2).encode())
+
+    return manifest_path
+
+
+def write_manifest(base_path: str, files: List[str]) -> str:
+    return write_data_manifest(files=files, stats={}, output_path=base_path)
