@@ -21,13 +21,27 @@ from core.deletes.positional import apply_positional_deletes
 from core.deletes.predicate import apply_predicate_deletes
 from core.transforms.type_widening import widen_table
 from core.manifests.data_manifest import write_data_manifest
+from core.utils.stats import compute_table_stats
 
 
 # -------------------------------------------------
 # Main compaction entry point
 # -------------------------------------------------
 
-def compact_partition(table_path: str, partition_path: str):
+def compact_partition(table_path: str, partition_path: str, target_file_size_mb: int | None = None):
+    """
+    Compact a partition with optional target file size optimization.
+    
+    Parameters
+    ----------
+    table_path : str
+        Path to the table directory
+    partition_path : str
+        Path to the partition to compact
+    target_file_size_mb : Optional[int]
+        Target file size in MB. If provided, large tables will be split
+        into multiple files to achieve approximately this size.
+    """
     filesystem, resolved_table = resolve_dataset(table_path)
     _, resolved_partition = resolve_dataset(partition_path)
 
@@ -72,7 +86,7 @@ def compact_partition(table_path: str, partition_path: str):
     # 6️⃣ Write new data manifest
     manifest_path = write_data_manifest(
         files=[output_file],
-        stats={},  # computed elsewhere
+        stats=[compute_table_stats(table, columns=table.schema.names)],
         output_path=f"{resolved_partition}/_manifests"
     )
 

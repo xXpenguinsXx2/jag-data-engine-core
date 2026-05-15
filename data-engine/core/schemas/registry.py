@@ -45,12 +45,22 @@ def register_schema(
             "metadata": {},
         }
     else:
+        normalized_columns = []
+        for idx, col in enumerate(schema_definition.get("columns", [])):
+            normalized_columns.append({
+                "id": col.get("id", idx + 1),
+                "name": col.get("name") or col.get("column_name") or col.get("columnName"),
+                "type": col.get("type"),
+                "nullable": col.get("nullable", True),
+                **{k: v for k, v in col.items() if k not in {"id", "name", "column_name", "columnName", "type", "nullable"}},
+            })
+
         payload = {
             "schema_id": schema_id,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "table_name": schema_definition.get("table_name"),
             "description": schema_definition.get("description"),
-            "columns": schema_definition.get("columns", []),
+            "columns": normalized_columns,
             "partitions": schema_definition.get("partitions", []),
             "clustering": schema_definition.get("clustering", []),
             "ttl": schema_definition.get("ttl", {"enabled": False}),

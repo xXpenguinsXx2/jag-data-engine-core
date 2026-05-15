@@ -9,25 +9,17 @@ COMPOSE_FILE := docker-compose.yml
 # Build targets
 # ---------------------------------------------
 
-.PHONY: build
-build:
+.PHONY: build-all
+build-all:
 	$(COMPOSE) -f $(COMPOSE_FILE) build
-
-.PHONY: build-engine
-build-engine:
-	$(COMPOSE) -f $(COMPOSE_FILE) build engine-local engine-gcs
 
 .PHONY: build-test
 build-test:
-	$(COMPOSE) -f $(COMPOSE_FILE) build
+	$(COMPOSE) -f $(COMPOSE_FILE) build engine-local
 
 # ---------------------------------------------
 # Runtime
 # ---------------------------------------------
-
-.PHONY: up
-up:
-	$(COMPOSE) -f $(COMPOSE_FILE) up
 
 .PHONY: up-detached
 up-detached:

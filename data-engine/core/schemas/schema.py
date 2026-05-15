@@ -138,14 +138,15 @@ def create_schema(columns: list[dict]) -> pa.Schema:
     fields = []
 
     for col in columns:
-        if "name" not in col or "type" not in col:
+        name = col.get("name") or col.get("column_name") or col.get("columnName")
+        if not name or "type" not in col:
             raise ValueError(f"Invalid column definition: {col}")
 
         pa_type = _parse_type(col["type"])
         nullable = col.get("nullable", True)
 
         fields.append(
-            pa.field(col["name"], pa_type, nullable=nullable)
+            pa.field(name, pa_type, nullable=nullable)
         )
 
     return pa.schema(fields)
@@ -158,28 +159,44 @@ def _parse_type(type_str: str) -> pa.DataType:
     """
     Parse a string into a pyarrow.DataType.
     """
+    if not isinstance(type_str, str):
+        raise ValueError(f"Unsupported type: {type_str}")
+
+    normalized = type_str.strip().lower()
+
+    if normalized in {"string", "str", "utf8", "varchar", "text"}:
+        return pa.string()
+    if normalized in {"int", "integer", "int32", "i32"}:
+        return pa.int32()
+    if normalized in {"bigint", "int64", "i64"}:
+        return pa.int64()
+    if normalized in {"float", "float32", "real"}:
+        return pa.float32()
+    if normalized in {"double", "float64"}:
+        return pa.float64()
+    if normalized in {"bool", "boolean"}:
+        return pa.bool_()
+    if normalized == "date":
+        return pa.date32()
+    if normalized in {"timestamp", "timestamp[ms]", "timestamp(ms)", "timestamp_ms"}:
+        return pa.timestamp("ms")
+    if normalized in {"timestamp[us]", "timestamp(us)", "timestamp_us"}:
+        return pa.timestamp("us")
+    if normalized in {"bytes", "binary"}:
+        return pa.binary()
+    if normalized == "json":
+        return pa.string()
+    if normalized.startswith("array<") and normalized.endswith(">"):
+        inner = normalized[len("array<"):-1].strip()
+        return pa.list_(_parse_type(inner))
+    if normalized.startswith("decimal"):
+        if ":" in normalized:
+            _, spec = normalized.split(":", 1)
+            precision, scale = spec.split(",")
+            return pa.decimal128(int(precision), int(scale))
+        return pa.decimal128(38, 0)
+
     try:
-        return pa.from_numpy_dtype(type_str)
-    except Exception:
-        pass
-
-    # Explicit mappings
-    match type_str:
-        case "int32":
-            return pa.int32()
-        case "int64":
-            return pa.int64()
-        case "float32":
-            return pa.float32()
-        case "float64":
-            return pa.float64()
-        case "string":
-            return pa.string()
-        case "bool":
-            return pa.bool_()
-        case "timestamp[ms]":
-            return pa.timestamp("ms")
-        case "timestamp[us]":
-            return pa.timestamp("us")
-
-    raise ValueError(f"Unsupported type: {type_str}")
+        return pa.type_for_alias(normalized)
+    except Exception as exc:
+        raise ValueError(f"Unsupported type: {type_str}") from exc

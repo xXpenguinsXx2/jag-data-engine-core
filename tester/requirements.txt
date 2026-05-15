@@ -3,3 +3,5 @@ pyarrow
 pandas
 numpy
 faker
+watchdog
+streamlit-autorefresh

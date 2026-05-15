@@ -5,6 +5,7 @@ They reference manifests and schemas.
 """
 
 import json
+import os
 import traceback
 from datetime import datetime, timezone
 from pyarrow import fs
@@ -21,9 +22,13 @@ def read_current_snapshot(table_path):
     filesystem, resolved = resolve_filesystem(table_path)
 
     try:
-        info = filesystem.get_file_info(f"{resolved}/{CURRENT_POINTER}")
-        with filesystem.open_input_file(f"{resolved}/{CURRENT_POINTER}") as f:
-            return json.loads(f.read().decode()), info.generation
+        pointer_path = f"{resolved}/{CURRENT_POINTER}"
+        info = filesystem.get_file_info(pointer_path)
+        with filesystem.open_input_file(pointer_path) as f:
+            payload = json.loads(f.read().decode())
+        # generation is only available on cloud filesystems; use None for local
+        generation = getattr(info, 'generation', None)
+        return payload, generation
     except Exception:
         return None, None
 
@@ -52,6 +57,7 @@ def commit_snapshot(
         }
 
         snapshot_path = f"{resolved}/{SNAPSHOT_DIR}/snapshot-{next_id:04d}.json"
+
         with filesystem.open_output_stream(snapshot_path) as f:
             f.write(json.dumps(snapshot, indent=2).encode())
 
@@ -61,13 +67,24 @@ def commit_snapshot(
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
 
-        opts = None
-        if generation is not None and isinstance(filesystem, fs.GcsFileSystem):
-            opts = fs.FileSystemWriteOptions(if_generation_match=generation)
-
         try:
-            with filesystem.open_output_stream(current_snapshot_path, options=opts) as f:
+            tmp_pointer_path = f"{current_snapshot_path}.tmp"
+            with filesystem.open_output_stream(tmp_pointer_path) as f:
                 f.write(json.dumps(pointer_data, indent=2).encode())
+            filesystem.move(tmp_pointer_path, current_snapshot_path)
+
+            # Archive the previous snapshot after the new snapshot is safely published.
+            if current and current.get("snapshot"):
+                old_snapshot_dir = f"{resolved}/{SNAPSHOT_DIR}/old"
+                filesystem.create_dir(old_snapshot_dir, recursive=True)
+                try:
+                    existing_snapshot_path = current["snapshot"]
+                    if filesystem.get_file_info(existing_snapshot_path).type == fs.FileType.File:
+                        archive_path = f"{old_snapshot_dir}/{os.path.basename(existing_snapshot_path)}"
+                        filesystem.move(existing_snapshot_path, archive_path)
+                except Exception:
+                    pass
+
             return
         except Exception as e:
             if attempt == MAX_RETRIES - 1:

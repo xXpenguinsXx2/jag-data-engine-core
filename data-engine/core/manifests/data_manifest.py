@@ -31,7 +31,8 @@ def read_pointer(
         info = filesystem.get_file_info(_pointer_path(resolved))
         with filesystem.open_input_file(_pointer_path(resolved)) as f:
             payload = json.loads(f.read().decode())
-        return payload, info.generation
+        generation = getattr(info, 'generation', None)
+        return payload, generation
     except Exception:
         return None, None
 
@@ -113,27 +114,27 @@ def write_new_manifest(
 
     raise RuntimeError("Failed to commit manifest after retries")
 
-def write_new_table_manifest(
-    base_path: str,
-    partitions: dict[str, str],
-) -> None:
-    filesystem, resolved = resolve_filesystem(base_path)
+# def write_new_table_manifest(
+#     base_path: str,
+#     partitions: dict[str, str],
+# ) -> None:
+#     filesystem, resolved = resolve_filesystem(base_path)
 
-    pointer, generation = read_pointer(resolved)
-    next_version = (pointer["version"] + 1) if pointer else 1
+#     pointer, generation = read_pointer(resolved)
+#     next_version = (pointer["version"] + 1) if pointer else 1
 
-    manifest_path = _manifest_path(resolved, next_version)
+#     manifest_path = _manifest_path(resolved, next_version)
 
-    payload = {
-        "version": next_version,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "partitions": partitions,
-    }
+#     payload = {
+#         "version": next_version,
+#         "created_at": datetime.now(timezone.utc).isoformat(),
+#         "partitions": partitions,
+#     }
 
-    with filesystem.open_output_stream(manifest_path) as f:
-        f.write(json.dumps(payload, indent=2).encode())
+#     with filesystem.open_output_stream(manifest_path) as f:
+#         f.write(json.dumps(payload, indent=2).encode())
 
-    # CAS pointer swap (as implemented earlier)
+#     # CAS pointer swap (as implemented earlier)
 
 """
 Tracks immutable data files and partition stats.

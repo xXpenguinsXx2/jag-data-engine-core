@@ -31,7 +31,8 @@ def read_pointer(
         info = filesystem.get_file_info(_pointer_path(resolved))
         with filesystem.open_input_file(_pointer_path(resolved)) as f:
             payload = json.loads(f.read().decode())
-        return payload, info.generation
+        generation = getattr(info, 'generation', None)
+        return payload, generation
     except Exception:
         return None, None
 

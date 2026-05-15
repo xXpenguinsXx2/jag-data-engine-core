@@ -29,7 +29,8 @@ def read_delete_manifest(
     try:
         info = filesystem.get_file_info(path)
         with filesystem.open_input_file(path) as f:
-            return json.loads(f.read().decode()), info.generation
+            generation = getattr(info, 'generation', None)
+            return json.loads(f.read().decode()), generation
     except Exception:
         return None, None
 

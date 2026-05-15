@@ -7,9 +7,12 @@ def compute_table_stats(
     columns: list[str],
 ) -> Dict[str, dict]:
     """
-    Compute min/max stats for selected columns.
+    Compute min/max/record_count stats for selected columns.
     """
-    stats = {}
+    stats = {
+        "record_count": table.num_rows,
+        "fields": {}
+    }
 
     for col in columns:
         array = table[col].combine_chunks()
@@ -23,7 +26,7 @@ def compute_table_stats(
         if min_val is None or max_val is None:
             continue
 
-        stats[col] = {
+        stats["fields"][col] = {
             "min": _normalize(min_val),
             "max": _normalize(max_val),
         }
@@ -36,19 +39,22 @@ def merge_stats(
     incoming: Dict[str, dict],
 ) -> Dict[str, dict]:
     """
-    Merge min/max stats.
+    Merge min/max stats and sum record counts at partition level.
     """
     if not existing:
         return incoming
 
-    merged = dict(existing)
+    merged = {
+        "record_count": existing.get("record_count", 0) + incoming.get("record_count", 0),
+        "fields": dict(existing.get("fields", {}))
+    }
 
-    for col, vals in incoming.items():
-        if col not in merged:
-            merged[col] = vals
+    for col, vals in incoming.get("fields", {}).items():
+        if col not in merged["fields"]:
+            merged["fields"][col] = vals
         else:
-            current = merged[col]
-            merged[col] = {
+            current = merged["fields"][col]
+            merged["fields"][col] = {
                 "min": min(current["min"], vals["min"]),
                 "max": max(current["max"], vals["max"]),
             }

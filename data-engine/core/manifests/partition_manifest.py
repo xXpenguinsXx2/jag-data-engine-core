@@ -24,7 +24,8 @@ def read_partition_manifest(
         info = filesystem.get_file_info(path)
         with filesystem.open_input_file(path) as f:
             payload = json.loads(f.read().decode())
-        return payload, info.generation
+        generation = getattr(info, 'generation', None)
+        return payload, generation
     except Exception:
         return None, None
 
