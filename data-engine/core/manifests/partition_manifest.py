@@ -6,7 +6,7 @@ from pyarrow import fs
 import json
 from typing import List, Tuple, Dict
 
-PARTITION_MANIFEST = "_manifest.json"
+PARTITION_MANIFEST = "_partition_manifest.json"
 MAX_RETRIES = 5
 
 

@@ -148,12 +148,19 @@ def load_table_schema(table_path: str):
                 with open(schema_path, "r") as f:
                     schema_data = json.load(f)
 
+                # Handle both "columns" and "fields" keys for backward compatibility
+                columns = schema_data.get("columns") or schema_data.get("fields", [])
+                
                 # Normalize schema columns so both name and column_name aliases exist.
-                for col in schema_data.get("columns", []):
+                for col in columns:
                     if "column_name" not in col and "name" in col:
                         col["column_name"] = col["name"]
                     if "name" not in col and "column_name" in col:
                         col["name"] = col["column_name"]
+
+                # Ensure schema_data has "columns" key for consistency
+                if "columns" not in schema_data:
+                    schema_data["columns"] = columns
 
                 return schema_data
     except Exception as e:
@@ -296,7 +303,7 @@ elif st.session_state.current_page == "table_operations":
         table_path = st.session_state.loaded_table_path
         st.info(f"Operating on table: **{table_name}**")
 
-        tab1, tab2, tab3, tab4 = st.tabs(["Append Data", "Delete Data", "Generate Data", "Compaction"])
+        tab1, tab2, tab3, tab4, tab5 = st.tabs(["Append Data", "Delete Data", "Generate Data", "Compaction", "Cleanup"])
 
         with tab1:
             st.subheader("Append Data")
@@ -424,33 +431,12 @@ elif st.session_state.current_page == "table_operations":
                     help="When enabled, compaction will attempt to create files close to the target size."
                 )
             
+            # Read cleanup preferences from the Cleanup tab (stored in session_state)
+            enable_cleanup = st.session_state.get("enable_cleanup_after_compaction", True)
+            ttl_days = st.session_state.get("cleanup_ttl_days", 7)
+
             st.markdown("---")
-            st.subheader("File Cleanup")
-            
-            cleanup_col1, cleanup_col2 = st.columns(2)
-            
-            with cleanup_col1:
-                enable_cleanup = st.checkbox(
-                    "Cleanup old files after compaction",
-                    value=True,
-                    help="Automatically remove old parquet files that are no longer referenced by active snapshots."
-                )
-            
-            with cleanup_col2:
-                if enable_cleanup:
-                    ttl_days = st.number_input(
-                        "File TTL (days)",
-                        min_value=1,
-                        max_value=90,
-                        value=7,
-                        step=1,
-                        help="Number of days to keep unreferenced files before deletion (default 7 days)."
-                    )
-                else:
-                    ttl_days = 7
-            
-            st.markdown("---")
-            
+
             if st.button("🔄 Compact Table Now", key="compact_table_btn", use_container_width=True):
                 try:
                     with st.spinner("Compacting table... This may take a moment."):
@@ -464,6 +450,39 @@ elif st.session_state.current_page == "table_operations":
                         st.session_state.file_list_updated = True
                 except Exception as e:
                     st.error(f"Error compacting table: {e}")
+
+        with tab5:
+            st.subheader("Cleanup Old Files")
+            st.write("Manage deletion of unreferenced parquet files and TTL settings.")
+
+            col1, col2 = st.columns(2)
+            with col1:
+                st.checkbox(
+                    "Cleanup old files after compaction",
+                    value=st.session_state.get("enable_cleanup_after_compaction", True),
+                    key="enable_cleanup_after_compaction",
+                    help="Automatically remove old parquet files that are no longer referenced by active snapshots."
+                )
+            with col2:
+                st.number_input(
+                    "File TTL (days)",
+                    min_value=1,
+                    max_value=365,
+                    value=st.session_state.get("cleanup_ttl_days", 7),
+                    step=1,
+                    key="cleanup_ttl_days",
+                    help="Number of days to keep unreferenced files before deletion (default 7 days)."
+                )
+
+            st.markdown("---")
+            if st.button("🧹 Run Cleanup Now", key="run_cleanup_now"):
+                try:
+                    with st.spinner("Cleaning up old parquet files..."):
+                        deleted = vacuum(table_path, cleanup_ttl_days=st.session_state.get("cleanup_ttl_days", 7))
+                        st.success(f"🧹 Cleanup complete — {deleted} files deleted.")
+                        st.session_state.file_list_updated = True
+                except Exception as e:
+                    st.error(f"Error during cleanup: {e}")
     render_back_button("bottom")
 
 
@@ -816,7 +835,8 @@ elif st.session_state.current_page == "create_table":
                 "table_name": table_name,
                 "description": table_description,
                 "columns": schema.to_dict(orient="records"),
-                "partitions": partition_cols,
+                "partition_cols": partition_cols,
+                "partition_flavor": "hive",
                 "clustering": clustering_cols,
                 "ttl": {"enabled": ttl_enabled, "duration_days": ttl_days},
                 "cloud_overrides": cloud_overrides,
@@ -855,7 +875,8 @@ elif st.session_state.current_page == "create_table":
                             "table_name": table_name,
                             "description": table_description,
                             "columns": schema.to_dict(orient="records"),
-                            "partitions": partition_cols,
+                            "partition_cols": partition_cols,
+                            "partition_flavor": "hive",
                             "clustering": clustering_cols,
                             "ttl": {"enabled": ttl_enabled, "duration_days": ttl_days},
                             "cloud_overrides": cloud_overrides,
@@ -881,9 +902,15 @@ def get_file_list(base_path):
     files = []
     dirs = []
     for root, dirnames, filenames in os.walk(base_path):
+        # Filter out /old/ directories and their contents
+        dirnames[:] = [d for d in dirnames if d != "old" and "/old/" not in os.path.join(root, d)]
+        
         for dirname in dirnames:
             dirpath = os.path.join(root, dirname)
             rel_path = os.path.relpath(dirpath, base_path)
+            # Skip if path contains /old/
+            if "/old/" in rel_path or rel_path.startswith("old"):
+                continue
             mtime = os.path.getmtime(dirpath)
             dirs.append({
                 "Type": "Directory",
@@ -893,6 +920,9 @@ def get_file_list(base_path):
         for filename in filenames:
             filepath = os.path.join(root, filename)
             rel_path = os.path.relpath(filepath, base_path)
+            # Skip files in /old/ directories
+            if "/old/" in rel_path:
+                continue
             mtime = os.path.getmtime(filepath)
             files.append({
                 "Type": "File",

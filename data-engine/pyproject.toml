@@ -14,11 +14,4 @@ dependencies = [
 ]
 
 [tool.setuptools]
-# engine.py is a top-level module
-py-modules = ["engine"]
-
-# core/ is a real package
-packages = ["core"]
-
-[tool.setuptools.package-dir]
-core = "core"
+packages = ["core", "core.manifests", "core.deletes", "core.io", "core.transforms", "core.compaction", "core.schemas", "core.utils", "core.schemas", "core.utils.data_gen"]

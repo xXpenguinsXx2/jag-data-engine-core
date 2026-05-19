@@ -52,10 +52,12 @@ def widen_column(
 
     new_type = pa.type_for_alias(new_arrow_type)
 
+    # Handle both "columns" and "fields" keys for backward compatibility
+    columns_list = current.get("columns") or current.get("fields", [])
     fields = []
     widened = False
 
-    for field in current["columns"]:
+    for field in columns_list:
         if field["name"] == column:
             old_type = pa.type_for_alias(field["type"])
             if not is_widening_allowed(old_type, new_type):

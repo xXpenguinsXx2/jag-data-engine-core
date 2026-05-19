@@ -1,21 +1,9 @@
-version: "3.9"
-
 services:
-  engine-local:
-    image: data-engine:local
+  engine:
+    image: data-engine:latest
     build:
       context: ./data-engine
       dockerfile: Dockerfile
-      args:
-        TARGET: local
-
-  engine-gcs:
-    image: data-engine:gcs
-    build:
-      context: ./data-engine
-      dockerfile: Dockerfile
-      args:
-        TARGET: gcs
 
   gui:
     image: data-engine-tester:latest
@@ -25,4 +13,4 @@ services:
       context: .
       dockerfile: tester/Dockerfile
     depends_on:
-      - engine-local
+      - engine

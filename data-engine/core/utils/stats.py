@@ -20,8 +20,16 @@ def compute_table_stats(
         if pa.types.is_null(array.type):
             continue
 
-        min_val = pa.compute.min(array).as_py()
-        max_val = pa.compute.max(array).as_py()
+        # Handle dictionary-encoded columns by decoding them first
+        if pa.types.is_dictionary(array.type):
+            array = array.dictionary_decode()
+
+        try:
+            min_val = pa.compute.min(array).as_py()
+            max_val = pa.compute.max(array).as_py()
+        except Exception:
+            # Skip columns where stats cannot be computed
+            continue
 
         if min_val is None or max_val is None:
             continue

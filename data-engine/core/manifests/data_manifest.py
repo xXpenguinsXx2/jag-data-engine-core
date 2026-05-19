@@ -4,12 +4,14 @@ from core.fs import resolve_filesystem
 from datetime import datetime, timezone
 import json
 import uuid
+import hashlib
 from typing import List, Tuple
 from pyarrow import fs
 
 MANIFEST_DIR = "_manifests"
 POINTER_FILE = "_current_manifest"
 MAX_RETRIES = 5
+FILE_HASH_CHUNK_SIZE = 65536  # 64KB chunks for hashing large files
 
 def _manifest_path(base: str, version: int) -> str:
     return f"{base.rstrip('/')}/{MANIFEST_DIR}/manifest-{version:06d}.json"
@@ -136,25 +138,143 @@ def write_new_manifest(
 
 #     # CAS pointer swap (as implemented earlier)
 
+def compute_file_hash(filesystem: fs.FileSystem, file_path: str) -> str:
+    """
+    Compute SHA256 hash of a file for deduplication.
+    Reads file in chunks to handle large files efficiently.
+    """
+    hasher = hashlib.sha256()
+    try:
+        with filesystem.open_input_file(file_path) as f:
+            while True:
+                chunk = f.read(FILE_HASH_CHUNK_SIZE)
+                if not chunk:
+                    break
+                hasher.update(chunk)
+        return hasher.hexdigest()
+    except Exception as e:
+        raise RuntimeError(f"Failed to compute hash for {file_path}: {e}")
+
+
 """
 Tracks immutable data files and partition stats.
 """
 
 def write_data_manifest(files, stats, output_path):
+    """
+    Write a data manifest for unpartitioned tables or entire table.
+    Returns path to the manifest file.
+    """
     filesystem, resolved = resolve_filesystem(output_path)
     filesystem.create_dir(resolved, recursive=True)
 
     manifest_path = f"{resolved.rstrip('/')}/data_manifest-{uuid.uuid4().hex}.json"
+    
+    # Compute hash for each file and preserve insertion order
+    enriched_stats = []
+    for file_path, stat in zip(files, stats):
+        if isinstance(stat, dict) and "file_hash" in stat:
+            file_hash = stat["file_hash"]
+        else:
+            file_hash = compute_file_hash(filesystem, file_path)
+
+        # Add hash to stat entry
+        enriched_stat = stat.copy() if isinstance(stat, dict) else {}
+        enriched_stat["file_hash"] = file_hash
+        enriched_stats.append(enriched_stat)
+    
     payload = {
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "files": files,
-        "stats": stats,
+        "files": files,  # Preserve insertion order - do NOT sort
+        "stats": enriched_stats,
     }
 
     with filesystem.open_output_stream(manifest_path) as f:
         f.write(json.dumps(payload, indent=2).encode())
 
     return manifest_path
+
+
+def write_partition_manifest(partition_dir, files, stats, manifest_name: str = "_partition_manifest.json"):
+    """
+    Write a manifest for a partition or table root.
+    Stores files and stats specific to that partition or unpartitioned table.
+    
+    Parameters
+    ----------
+    partition_dir : str
+        Path to the partition directory or table data root
+    files : list[str]
+        Parquet files in this partition or table
+    stats : list[dict]
+        Stats for each file
+    manifest_name : str
+        Manifest filename to use (default: _partition_manifest.json)
+    
+    Returns
+    -------
+    str
+        Path to the manifest
+    """
+    filesystem, resolved = resolve_filesystem(partition_dir)
+    filesystem.create_dir(resolved, recursive=True)
+
+    manifest_path = f"{resolved.rstrip('/')}/{manifest_name}"
+    
+    # Compute hash for each file
+    enriched_stats = []
+    for file_path, stat in zip(files, stats):
+        if isinstance(stat, dict) and "file_hash" in stat:
+            file_hash = stat["file_hash"]
+        else:
+            file_hash = compute_file_hash(filesystem, file_path)
+
+        enriched_stat = stat.copy() if isinstance(stat, dict) else {}
+        enriched_stat["file_hash"] = file_hash
+        enriched_stats.append(enriched_stat)
+    
+    payload = {
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "files": files,
+        "stats": enriched_stats,
+    }
+
+    with filesystem.open_output_stream(manifest_path) as f:
+        f.write(json.dumps(payload, indent=2).encode())
+
+    return manifest_path
+
+
+def write_partition_index(data_root, partition_manifests):
+    """
+    Write an index of all partition manifests.
+    
+    Parameters
+    ----------
+    data_root : str
+        Path to data/ directory
+    partition_manifests : dict[str, str]
+        Map of partition key (e.g., 'event_date=2025-03-14') to manifest path
+    
+    Returns
+    -------
+    str
+        Path to the partition index
+    """
+    filesystem, resolved = resolve_filesystem(data_root)
+    filesystem.create_dir(resolved, recursive=True)
+
+    index_path = f"{resolved.rstrip('/')}/_partition_index.json"
+    
+    payload = {
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "partition_manifests": partition_manifests,
+    }
+
+    with filesystem.open_output_stream(index_path) as f:
+        f.write(json.dumps(payload, indent=2).encode())
+
+    return index_path
 
 
 def write_manifest(base_path: str, files: List[str]) -> str:

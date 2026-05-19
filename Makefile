@@ -15,7 +15,7 @@ build-all:
 
 .PHONY: build-test
 build-test:
-	$(COMPOSE) -f $(COMPOSE_FILE) build engine-local
+	$(COMPOSE) -f $(COMPOSE_FILE) build engine
 
 # ---------------------------------------------
 # Runtime
@@ -24,6 +24,10 @@ build-test:
 .PHONY: up-detached
 up-detached:
 	$(COMPOSE) -f $(COMPOSE_FILE) up -d
+	@echo "Waiting for Streamlit app to start..."
+	@powershell -Command "Start-Sleep -Seconds 3"
+	@echo "Opening http://localhost:8501 in browser..."
+	@powershell -Command "Start-Process 'http://localhost:8501'"
 
 .PHONY: down
 down:
@@ -36,3 +40,8 @@ down:
 .PHONY: clean
 clean: down
 	$(COMPOSE) -f $(COMPOSE_FILE) rm -fsv || true
+	docker rmi -f data-engine:latest data-engine-tester:latest || true
+	@echo "Cleaned up containers and images."
+
+.PHONY: rebuild-test
+rebuild-test: clean build-test up-detached

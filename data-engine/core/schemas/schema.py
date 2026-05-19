@@ -40,7 +40,8 @@ def add_column(
     current = get_current_schema(resolved)
     next_id = (current["schema_id"] + 1) if current else 1
 
-    fields = current["columns"] if current else []
+    # Handle both "columns" and "fields" keys for backward compatibility
+    fields = (current.get("columns") or current.get("fields", [])) if current else []
 
     next_field_id = max((f["id"] for f in fields), default=0) + 1
 
@@ -82,10 +83,12 @@ def rename_column(
     if not current:
         raise ValueError("No existing schema")
 
+    # Handle both "columns" and "fields" keys for backward compatibility
+    columns_list = current.get("columns") or current.get("fields", [])
     fields = []
     renamed = False
 
-    for field in current["columns"]:
+    for field in columns_list:
         if field["name"] == old_name:
             fields.append({
                 **field,

@@ -22,6 +22,10 @@ def read_manifest_files(
     """
     Read all parquet files referenced in a data manifest.
 
+    This function tolerates layered manifests where a root manifest may list
+    per-partition manifest JSON files. It will recursively resolve any JSON
+    manifests it finds and only read actual parquet files.
+
     Parameters
     ----------
     manifest_path : str
@@ -38,19 +42,57 @@ def read_manifest_files(
 
     tables = []
 
-    for file_path in manifest["files"]:
+    for file_path in manifest.get("files", []):
         if partition_filter and not file_path.startswith(partition_filter):
             continue
 
-        filesystem, resolved_file = resolve_dataset(file_path)
-        tables.append(
-            pq.read_table(resolved_file, filesystem=filesystem)
-        )
+        # If the manifest references another JSON manifest (e.g., partition manifest)
+        # open it and extract its 'files' entries instead of treating it as parquet.
+        if file_path.lower().endswith('.json'):
+            try:
+                nested_fs, nested_resolved = resolve_dataset(file_path)
+                with nested_fs.open_input_file(nested_resolved) as nf:
+                    nested = json.loads(nf.read().decode())
+                for nested_file in nested.get("files", []):
+                    if partition_filter and not nested_file.startswith(partition_filter):
+                        continue
+                    nf_fs, nf_resolved = resolve_dataset(nested_file)
+                    t = pq.read_table(nf_resolved, filesystem=nf_fs)
+                    # Normalize dictionary-encoded columns to string to avoid
+                    # schema mismatches when concatenating multiple files.
+                    for i, field in enumerate(t.schema):
+                        if pa.types.is_dictionary(field.type):
+                            try:
+                                new_col = pc.cast(t.column(i), pa.string())
+                                t = t.set_column(i, field.with_type(pa.string()), new_col)
+                            except Exception:
+                                # If casting fails, skip conversion for this column.
+                                pass
+                    tables.append(t)
+            except Exception:
+                # Corrupted or unreadable nested manifest — skip
+                continue
+
+        else:
+            fs2, resolved_file = resolve_dataset(file_path)
+            try:
+                t = pq.read_table(resolved_file, filesystem=fs2)
+                for i, field in enumerate(t.schema):
+                    if pa.types.is_dictionary(field.type):
+                        try:
+                            new_col = pc.cast(t.column(i), pa.string())
+                            t = t.set_column(i, field.with_type(pa.string()), new_col)
+                        except Exception:
+                            pass
+                tables.append(t)
+            except Exception:
+                # If we can't read the file as parquet, skip it.
+                continue
 
     if not tables:
         return pa.table({})
 
-    return pa.concat_tables(tables)
+    return pa.concat_tables(tables, promote=True)
 
 def scan_parquet(
     path: str,
