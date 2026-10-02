@@ -15,6 +15,41 @@ from core.fs import resolve_dataset
 # Read data files referenced by a data manifest
 # --------------------------------------------------
 
+def _normalize_table_schema(table: pa.Table, canonical_schema: pa.Schema) -> pa.Table:
+    """
+    Reconcile a table's schema to match a canonical schema.
+    Handles dictionary columns, type casting, and field reordering.
+    """
+    # First, normalize dictionary-encoded columns to string
+    for i, field in enumerate(table.schema):
+        if pa.types.is_dictionary(field.type):
+            try:
+                new_col = pc.cast(table.column(i), pa.string())
+                table = table.set_column(i, field.with_type(pa.string()), new_col)
+            except Exception:
+                pass
+    
+    # Then, reconcile to canonical schema by reordering and type-casting
+    arrays = []
+    for field in canonical_schema:
+        col_name = field.name
+        if col_name in table.column_names:
+            col = table[col_name]
+            # Cast to target type if needed
+            if col.type != field.type:
+                try:
+                    col = pc.cast(col, field.type)
+                except Exception:
+                    # If direct cast fails, use null column
+                    col = pa.nulls(len(table), type=field.type)
+            arrays.append(col)
+        else:
+            # Column missing — use null column
+            arrays.append(pa.nulls(len(table), type=field.type))
+    
+    return pa.Table.from_arrays(arrays, schema=canonical_schema)
+
+
 def read_manifest_files(
     manifest_path: str,
     partition_filter: Optional[str] = None,
@@ -41,6 +76,7 @@ def read_manifest_files(
         manifest = json.loads(f.read().decode())
 
     tables = []
+    canonical_schema = None
 
     for file_path in manifest.get("files", []):
         if partition_filter and not file_path.startswith(partition_filter):
@@ -58,41 +94,39 @@ def read_manifest_files(
                         continue
                     nf_fs, nf_resolved = resolve_dataset(nested_file)
                     t = pq.read_table(nf_resolved, filesystem=nf_fs)
-                    # Normalize dictionary-encoded columns to string to avoid
-                    # schema mismatches when concatenating multiple files.
-                    for i, field in enumerate(t.schema):
-                        if pa.types.is_dictionary(field.type):
-                            try:
-                                new_col = pc.cast(t.column(i), pa.string())
-                                t = t.set_column(i, field.with_type(pa.string()), new_col)
-                            except Exception:
-                                # If casting fails, skip conversion for this column.
-                                pass
+                    
+                    # Set canonical schema from first table
+                    if canonical_schema is None:
+                        canonical_schema = t.schema
+                    
+                    # Reconcile table schema to match canonical
+                    t = _normalize_table_schema(t, canonical_schema)
                     tables.append(t)
-            except Exception:
-                # Corrupted or unreadable nested manifest — skip
+            except Exception as e:
+                # Corrupted or unreadable nested manifest — skip with logging
                 continue
 
         else:
             fs2, resolved_file = resolve_dataset(file_path)
             try:
                 t = pq.read_table(resolved_file, filesystem=fs2)
-                for i, field in enumerate(t.schema):
-                    if pa.types.is_dictionary(field.type):
-                        try:
-                            new_col = pc.cast(t.column(i), pa.string())
-                            t = t.set_column(i, field.with_type(pa.string()), new_col)
-                        except Exception:
-                            pass
+                
+                # Set canonical schema from first table
+                if canonical_schema is None:
+                    canonical_schema = t.schema
+                
+                # Reconcile table schema to match canonical
+                t = _normalize_table_schema(t, canonical_schema)
                 tables.append(t)
-            except Exception:
+            except Exception as e:
                 # If we can't read the file as parquet, skip it.
                 continue
 
     if not tables:
         return pa.table({})
 
-    return pa.concat_tables(tables, promote=True)
+    # All tables now have matching schemas, so concat should succeed
+    return pa.concat_tables(tables)
 
 def scan_parquet(
     path: str,

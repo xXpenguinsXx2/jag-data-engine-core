@@ -13,6 +13,7 @@ from engine import (
     compact,
     vacuum,
     read,
+    _read_operation_lock,
 )
 from data_gen import generate_junk_table, generate_data_from_schema
 from streamlit_autorefresh import st_autorefresh
@@ -63,6 +64,9 @@ if 'file_list_updated' not in st.session_state:
 if 'current_page' not in st.session_state:
     st.session_state.current_page = "main_menu"
 
+if 'operation_banner' not in st.session_state:
+    st.session_state.operation_banner = None
+
 st.set_page_config(layout="wide")
 st.title("🧊 Data Engine Test Console")
 
@@ -87,6 +91,19 @@ def render_back_button(position="top"):
         if st.button("⬅️ Back to Main Menu", key=f"back_{st.session_state.current_page}_{position}"):
             st.session_state.current_page = "main_menu"
             st.rerun()
+
+
+def render_operation_banner():
+    if 'loaded_table_path' not in st.session_state:
+        return
+
+    lock_info = _read_operation_lock(st.session_state.loaded_table_path)
+    if lock_info:
+        action = lock_info.get("action", "operation")
+        st.warning(f"⏳ {action.title()} is still running. Please wait before starting another operation.")
+    elif st.session_state.get("operation_banner"):
+        st.success(st.session_state.operation_banner)
+        st.session_state.operation_banner = None
 
 
 def render_advanced_summary(schema_data):
@@ -221,7 +238,7 @@ default_schema = pd.DataFrame({
     "primary_key": [True, False, False, False, False, False, False],
     "auto_generate": ["UUID", "NONE", "NONE", "NONE", "NONE", "NONE", "NONE"],
     "default_value": ["", "", "", "", "", "", ""],
-    "description": ["", "", "", "", "", "", "Event date for Hive-style partitioning"]
+    "description": ["", "", "", "", "", "", ""]
 })
 
 
@@ -283,6 +300,7 @@ if st.session_state.current_page == "main_menu":
 elif st.session_state.current_page == "table_operations":
     st.header("🔧 Table Operations")
     render_back_button("top")
+    render_operation_banner()
 
     available_tables = get_available_tables()
 
@@ -325,13 +343,16 @@ elif st.session_state.current_page == "table_operations":
                 if st.button("Append Data", key="append_data_btn"):
                     table = pa.Table.from_pandas(df)
                     try:
-                        if create_snapshot:
-                            append(table_path, table)
-                            st.success("Data appended and snapshot/manifest updated!")
+                        if _read_operation_lock(table_path):
+                            st.warning("Another operation is already running for this table. Please wait.")
                         else:
-                            append_data_without_manifest(table_path, table)
-                            st.success("Data appended without updating snapshots/manifests.")
-                        st.session_state.file_list_updated = True
+                            if create_snapshot:
+                                append(table_path, table)
+                                st.session_state.operation_banner = "Data appended successfully."
+                            else:
+                                append_data_without_manifest(table_path, table)
+                                st.session_state.operation_banner = "Data appended without updating snapshots/manifests."
+                            st.session_state.file_list_updated = True
                     except Exception as e:
                         st.error(f"Error: {e}")
 
@@ -340,9 +361,12 @@ elif st.session_state.current_page == "table_operations":
             delete_condition = st.text_input("Delete Condition (e.g., column_name = 'value')", key="delete_condition")
             if st.button("Delete Data", key="delete_data_btn"):
                 try:
-                    delete_where(table_path, delete_condition)
-                    st.success("Data deleted!")
-                    st.session_state.file_list_updated = True
+                    if _read_operation_lock(table_path):
+                        st.warning("Another operation is already running for this table. Please wait.")
+                    else:
+                        delete_where(table_path, delete_condition)
+                        st.session_state.operation_banner = "Data deleted successfully."
+                        st.session_state.file_list_updated = True
                 except Exception as e:
                     st.error(f"Error: {e}")
 
